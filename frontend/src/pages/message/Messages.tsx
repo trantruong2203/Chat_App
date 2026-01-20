@@ -5,12 +5,11 @@ import MobileChatLayout from '../../components/MobileChatLayout';
 import AddFriendModal from '../../components/modal/AddFriendModal';
 import AddGroupModal from '../../components/modal/AddGroupModal';
 import NotFriendModal from '../../components/modal/NotFriendModal';
-import { useState, useContext, useEffect } from 'react';
+import { useState, useContext, useEffect, useMemo } from 'react';
 import type { UserResponse, Message } from '../../interface/UserResponse';
 import { useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../../stores/store';
 import { ContextAuth } from '../../contexts/AuthContext';
-import { getObjectById } from '../../services/respone';
 import { sendMessageThunk } from '../../features/messages/messageThunks';
 import { useDispatch } from 'react-redux';
 import { useParams } from 'react-router-dom';
@@ -39,9 +38,11 @@ function Messages() {
     const [messageContent, setMessageContent] = useState('');
     const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
     const dispatch = useDispatch<AppDispatch>();
-    const { items } = useSelector((state: RootState) => state.user);
+    const { items: users } = useSelector((state: RootState) => state.user);
     const { accountLogin } = useContext(ContextAuth);
-    const currentUserId = getObjectById(items, accountLogin?.email ?? '')?.id;
+    // Memoize user lookup to avoid an O(n) search on every render.
+    const userMap = useMemo(() => new Map(users.map(user => [user.email, user])), [users]);
+    const currentUserId = userMap.get(accountLogin?.email ?? '')?.id;
     const { id } = useParams();
     const groupMember = useSelector((state: RootState) => state.groupMember.items);
     const lastMessages = useSelector((state: RootState) => state.message.lastMessages);
