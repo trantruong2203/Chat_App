@@ -45,6 +45,11 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
     const dispatch = useDispatch<AppDispatch>();
     const [unreadMessages, setUnreadMessages] = useState<Set<string>>(new Set());
 
+    // ⚡ Bolt: Memoize online user IDs into a Set for O(1) lookups.
+    // This prevents the O(n) `Array.some()` check inside the `map` loop,
+    // which is a performance bottleneck when the number of chats or online users is large.
+    const onlineUserIds = React.useMemo(() => new Set(onlineUsers.map(onlineUser => onlineUser.user.id)), [onlineUsers]);
+
     useEffect(() => {
       if (!accountLogin || !currentUserId) return;
       dispatch(fetchLastMessagesByUserIdThunk(currentUserId));
@@ -92,7 +97,7 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const isUserOnline = (message: Message): boolean => {
         const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
+        return onlineUserIds.has(partnerId);
     };
 
     return (
