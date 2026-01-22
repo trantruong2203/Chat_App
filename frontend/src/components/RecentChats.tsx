@@ -38,6 +38,11 @@ interface RecentChatsProps {
 
 function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selectedMessage, lastMessages, setHandleLastMess, socket, onlineUsers }: RecentChatsProps): React.ReactElement {
 
+    // ⚡ Bolt: Create a memoized Set for online user IDs for O(1) lookups.
+    const onlineUserIds = React.useMemo(() => {
+        return new Set(onlineUsers.map(user => user.user.id));
+    }, [onlineUsers]);
+
     const { items } = useSelector((state: RootState) => state.user);
     const { accountLogin } = useContext(ContextAuth);
     const currentUserId = getObjectById(items, accountLogin?.email ?? '')?.id;
@@ -92,7 +97,8 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const isUserOnline = (message: Message): boolean => {
         const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
+        // ⚡ Bolt: O(1) lookup instead of O(n) .some() scan.
+        return onlineUserIds.has(partnerId);
     };
 
     return (
