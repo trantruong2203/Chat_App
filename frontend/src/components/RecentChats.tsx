@@ -5,7 +5,6 @@ import { useDispatch, useSelector } from 'react-redux';
 import type { RootState, AppDispatch } from '../stores/store';
 import { ContextAuth } from '../contexts/AuthContext';
 import type { Message, ChatGroup, UserResponse } from '../interface/UserResponse';
-import { getObjectByEmail, getObjectById } from '../services/respone';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/vi';
@@ -40,10 +39,32 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const { items } = useSelector((state: RootState) => state.user);
     const { accountLogin } = useContext(ContextAuth);
-    const currentUserId = getObjectById(items, accountLogin?.email ?? '')?.id;
     const chatGroup = useSelector((state: RootState) => state.chatGroup.items as ChatGroup[]);
     const dispatch = useDispatch<AppDispatch>();
     const [unreadMessages, setUnreadMessages] = useState<Set<string>>(new Set());
+
+    // --- Performance Optimization ---
+    // To avoid expensive array searches inside the `lastMessages.map()` loop,
+    // we create memoized lookup maps and sets. This transforms the O(n*m) complexity
+    // of searching for users, groups, and online status into a much more
+    // efficient O(n+m) complexity.
+
+    const userMap = React.useMemo(() => {
+        return new Map(items.map(user => [user.id, user]));
+    }, [items]);
+
+    const currentUser = React.useMemo(() => {
+        return items.find(user => user.email === accountLogin?.email);
+    }, [items, accountLogin?.email]);
+    const currentUserId = currentUser?.id;
+
+    const groupMap = React.useMemo(() => {
+        return new Map(chatGroup.map(group => [group.id, group]));
+    }, [chatGroup]);
+
+    const onlineUserSet = React.useMemo(() => {
+        return new Set(onlineUsers.map(onlineUser => onlineUser.user.id));
+    }, [onlineUsers]);
 
     useEffect(() => {
       if (!accountLogin || !currentUserId) return;
@@ -76,23 +97,26 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const getChatPartnerName = (message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
-            return group?.name;
+            return groupMap.get(message.groupid)?.name;
         }
-        return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.username;
+        const partnerId = message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0;
+        return userMap.get(partnerId)?.username;
     }
 
     const getChatPartnerAvatar = (message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
-            return group?.avatar;
+            return groupMap.get(message.groupid)?.avatar;
         }
-        return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.avatar;
+        const partnerId = message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0;
+        return userMap.get(partnerId)?.avatar;
     }
 
     const isUserOnline = (message: Message): boolean => {
+        if (message.groupid) {
+            return false;
+        }
         const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
+        return onlineUserSet.has(partnerId);
     };
 
     return (
