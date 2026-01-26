@@ -38,6 +38,16 @@ interface RecentChatsProps {
 
 function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selectedMessage, lastMessages, setHandleLastMess, socket, onlineUsers }: RecentChatsProps): React.ReactElement {
 
+    const groupMap = React.useMemo(() => {
+        const map = new Map<string, ChatGroup>();
+        for (const group of chatGroup) {
+            map.set(group.id, group);
+        }
+        return map;
+    }, [chatGroup]);
+
+    const onlineUserSet = React.useMemo(() => new Set(onlineUsers.map(u => u.user.id)), [onlineUsers]);
+
     const { items } = useSelector((state: RootState) => state.user);
     const { accountLogin } = useContext(ContextAuth);
     const currentUserId = getObjectById(items, accountLogin?.email ?? '')?.id;
@@ -74,26 +84,26 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
     }, [socket, currentUserId, dispatch]);
 
 
-    const getChatPartnerName = (message: Message): string | undefined => {
+    const getChatPartnerName = React.useCallback((message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
+            const group = groupMap.get(message.groupid);
             return group?.name;
         }
         return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.username;
-    }
+    }, [groupMap, items, currentUserId]);
 
-    const getChatPartnerAvatar = (message: Message): string | undefined => {
+    const getChatPartnerAvatar = React.useCallback((message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
+            const group = groupMap.get(message.groupid);
             return group?.avatar;
         }
         return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.avatar;
-    }
+    }, [groupMap, items, currentUserId]);
 
-    const isUserOnline = (message: Message): boolean => {
+    const isUserOnline = React.useCallback((message: Message): boolean => {
         const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
-    };
+        return onlineUserSet.has(partnerId);
+    }, [onlineUserSet, currentUserId]);
 
     return (
         <div className="recent-chats-container" style={{
@@ -266,4 +276,4 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
     );
 }
 
-export default RecentChats;
+export default React.memo(RecentChats);
