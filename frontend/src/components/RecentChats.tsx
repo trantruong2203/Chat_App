@@ -1,11 +1,11 @@
 import { Avatar, Input, type GetProps, Badge, Tooltip } from 'antd';
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { SearchOutlined, UserAddOutlined, UsergroupAddOutlined } from '@ant-design/icons';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState, AppDispatch } from '../stores/store';
 import { ContextAuth } from '../contexts/AuthContext';
 import type { Message, ChatGroup, UserResponse } from '../interface/UserResponse';
-import { getObjectByEmail, getObjectById } from '../services/respone';
+import { getObjectByEmail } from '../services/respone';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/vi';
@@ -40,10 +40,26 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const { items } = useSelector((state: RootState) => state.user);
     const { accountLogin } = useContext(ContextAuth);
-    const currentUserId = getObjectById(items, accountLogin?.email ?? '')?.id;
+    const currentUserId = getObjectByEmail(items, accountLogin?.email ?? '')?.id;
     const chatGroup = useSelector((state: RootState) => state.chatGroup.items as ChatGroup[]);
     const dispatch = useDispatch<AppDispatch>();
     const [unreadMessages, setUnreadMessages] = useState<Set<string>>(new Set());
+
+    // Performance optimization: Memoize user, group, and online status data.
+    // This converts expensive O(n) array searches inside the render loop
+    // into efficient O(1) Map/Set lookups. This significantly reduces re-render
+    // complexity, especially with many users or groups.
+    const userMap = useMemo(() => {
+        return new Map(items.map(user => [user.id, user]));
+    }, [items]);
+
+    const groupMap = useMemo(() => {
+        return new Map(chatGroup.map(group => [group.id, group]));
+    }, [chatGroup]);
+
+    const onlineUserSet = useMemo(() => {
+        return new Set(onlineUsers.map(onlineUser => onlineUser.user.id));
+    }, [onlineUsers]);
 
     useEffect(() => {
       if (!accountLogin || !currentUserId) return;
@@ -74,25 +90,32 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
     }, [socket, currentUserId, dispatch]);
 
 
+    const getPartnerId = (message: Message) => {
+        return message.receiverid === currentUserId ? message.senderid : message.receiverid;
+    };
+
     const getChatPartnerName = (message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
-            return group?.name;
+            return groupMap.get(message.groupid)?.name;
         }
-        return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.username;
+        const partnerId = getPartnerId(message);
+        return userMap.get(partnerId ?? 0)?.username;
     }
 
     const getChatPartnerAvatar = (message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
-            return group?.avatar;
+            return groupMap.get(message.groupid)?.avatar;
         }
-        return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.avatar;
+        const partnerId = getPartnerId(message);
+        return userMap.get(partnerId ?? 0)?.avatar;
     }
 
     const isUserOnline = (message: Message): boolean => {
-        const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
+        if (message.groupid) {
+            return false;
+        }
+        const partnerId = getPartnerId(message);
+        return !!partnerId && onlineUserSet.has(partnerId);
     };
 
     return (
