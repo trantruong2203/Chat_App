@@ -90,9 +90,12 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
         return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.avatar;
     }
 
+    // Bolt ⚡: Memoize online user IDs into a Set for O(1) lookups instead of O(n) array scans.
+    const onlineUserIds = React.useMemo(() => new Set(onlineUsers.map(u => u.user.id)), [onlineUsers]);
+
     const isUserOnline = (message: Message): boolean => {
-        const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
+        const partnerId = message.receiverid === currentUserId ? message.senderid : message.receiverid;
+        return onlineUserIds.has(partnerId);
     };
 
     return (
