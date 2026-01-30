@@ -45,6 +45,26 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
     const dispatch = useDispatch<AppDispatch>();
     const [unreadMessages, setUnreadMessages] = useState<Set<string>>(new Set());
 
+    // ⚡ Bolt: Memoize chatGroup and onlineUsers for O(1) lookups inside the map loop.
+    // This prevents O(n*m) complexity where n is messages and m is users/groups.
+    const chatGroupMap = React.useMemo(() => {
+        const map = new Map<string, ChatGroup>();
+        for (const group of chatGroup) {
+            map.set(group.id, group);
+        }
+        return map;
+    }, [chatGroup]);
+
+    const onlineUserSet = React.useMemo(() => {
+        const set = new Set<string>();
+        for (const onlineUser of onlineUsers) {
+            if (onlineUser.user && onlineUser.user.id) {
+                set.add(onlineUser.user.id);
+            }
+        }
+        return set;
+    }, [onlineUsers]);
+
     useEffect(() => {
       if (!accountLogin || !currentUserId) return;
       dispatch(fetchLastMessagesByUserIdThunk(currentUserId));
@@ -76,7 +96,7 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const getChatPartnerName = (message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
+            const group = chatGroupMap.get(message.groupid);
             return group?.name;
         }
         return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.username;
@@ -84,7 +104,7 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const getChatPartnerAvatar = (message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
+            const group = chatGroupMap.get(message.groupid);
             return group?.avatar;
         }
         return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.avatar;
@@ -92,7 +112,13 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const isUserOnline = (message: Message): boolean => {
         const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
+        // The partnerId could be undefined for group chats, or null.
+        if (partnerId === undefined || partnerId === null) {
+            return false;
+        }
+        // ⚡ Bolt: Use the memoized set for an O(1) lookup. Convert partnerId to string
+        // to match the set's contents and replicate the original `==` behavior.
+        return onlineUserSet.has(String(partnerId));
     };
 
     return (
