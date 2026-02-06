@@ -1,11 +1,10 @@
 import { Avatar, Input, type GetProps, Badge, Tooltip } from 'antd';
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState, useMemo, useCallback } from 'react';
 import { SearchOutlined, UserAddOutlined, UsergroupAddOutlined } from '@ant-design/icons';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState, AppDispatch } from '../stores/store';
 import { ContextAuth } from '../contexts/AuthContext';
 import type { Message, ChatGroup, UserResponse } from '../interface/UserResponse';
-import { getObjectByEmail, getObjectById } from '../services/respone';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/vi';
@@ -40,15 +39,46 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
 
     const { items } = useSelector((state: RootState) => state.user);
     const { accountLogin } = useContext(ContextAuth);
-    const currentUserId = getObjectById(items, accountLogin?.email ?? '')?.id;
+
+    // Performance optimization: Memoize current user ID lookup
+    const currentUserId = useMemo(() =>
+        items.find(item => item.email === accountLogin?.email)?.id,
+    [items, accountLogin?.email]);
+
     const chatGroup = useSelector((state: RootState) => state.chatGroup.items as ChatGroup[]);
     const dispatch = useDispatch<AppDispatch>();
     const [unreadMessages, setUnreadMessages] = useState<Set<string>>(new Set());
+
+    // Performance optimization: Memoize lookups for O(1) access in the render loop
+    const userLookup = useMemo(() => {
+        const map = new Map<number | string, UserResponse>();
+        items.forEach(user => map.set(user.id, user));
+        return map;
+    }, [items]);
+
+    const groupLookup = useMemo(() => {
+        const map = new Map<number, ChatGroup>();
+        chatGroup.forEach(group => map.set(group.id, group));
+        return map;
+    }, [chatGroup]);
+
+    const onlineUserIdsSet = useMemo(() => {
+        return new Set(onlineUsers.map(ou => String(ou.user.id)));
+    }, [onlineUsers]);
 
     useEffect(() => {
       if (!accountLogin || !currentUserId) return;
       dispatch(fetchLastMessagesByUserIdThunk(currentUserId));
     }, [accountLogin, currentUserId, dispatch]);
+
+    // Performance optimization: Consistent conversation key generation
+    const getConversationKey = useCallback((msg: Message) => {
+        if (msg.groupid) {
+            return `group-${msg.groupid}`;
+        }
+        const partnerId = msg.senderid === currentUserId ? msg.receiverid : msg.senderid;
+        return `user-${partnerId}`;
+    }, [currentUserId]);
 
     useEffect(() => {
         if (!socket || !currentUserId) return;
@@ -58,9 +88,7 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
                 dispatch(fetchLastMessagesByUserIdThunk(currentUserId));
                 
                 if (newMessage.senderid !== currentUserId) {
-                    const conversationKey = newMessage.groupid 
-                        ? `group-${newMessage.groupid}` 
-                        : `user-${newMessage.senderid}-${newMessage.receiverid}`;
+                    const conversationKey = getConversationKey(newMessage);
                     setUnreadMessages(prev => new Set(prev).add(conversationKey));
                 }
             }
@@ -71,29 +99,29 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
         return () => {
             socket.off('receiveMessage', handleReceiveMessage);
         };
-    }, [socket, currentUserId, dispatch]);
+    }, [socket, currentUserId, dispatch, getConversationKey]);
 
 
-    const getChatPartnerName = (message: Message): string | undefined => {
+    const getChatPartnerName = useCallback((message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
-            return group?.name;
+            return groupLookup.get(message.groupid)?.name;
         }
-        return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.username;
-    }
+        const partnerId = message.receiverid === currentUserId ? message.senderid : (message.receiverid ?? 0);
+        return userLookup.get(partnerId)?.username;
+    }, [groupLookup, userLookup, currentUserId]);
 
-    const getChatPartnerAvatar = (message: Message): string | undefined => {
+    const getChatPartnerAvatar = useCallback((message: Message): string | undefined => {
         if (message.groupid) {
-            const group = chatGroup.find((group) => group.id === message.groupid);
-            return group?.avatar;
+            return groupLookup.get(message.groupid)?.avatar;
         }
-        return getObjectByEmail(items, message.receiverid === currentUserId ? message.senderid : message.receiverid ?? 0)?.avatar;
-    }
+        const partnerId = message.receiverid === currentUserId ? message.senderid : (message.receiverid ?? 0);
+        return userLookup.get(partnerId)?.avatar;
+    }, [groupLookup, userLookup, currentUserId]);
 
-    const isUserOnline = (message: Message): boolean => {
-        const partnerId = message.receiverid == currentUserId ? message.senderid : message.receiverid;
-        return onlineUsers.some(onlineUser => onlineUser.user.id == partnerId);
-    };
+    const isUserOnline = useCallback((message: Message): boolean => {
+        const partnerId = message.receiverid === currentUserId ? message.senderid : message.receiverid;
+        return partnerId != null && onlineUserIdsSet.has(String(partnerId));
+    }, [onlineUserIdsSet, currentUserId]);
 
     return (
         <div className="recent-chats-container" style={{
@@ -165,34 +193,17 @@ function RecentChats({ setIsAddFriendModalOpen, setIsAddGroupModalOpen, selected
                 background: 'var(--yahoo-bg)'
             }}>
                 {lastMessages.map((message: Message) => {
-                    let isSelected = false;
+                    const conversationKey = getConversationKey(message);
                     
+                    let isSelected = false;
                     if (selectedMessage) {
-                        // Tạo key duy nhất cho cả group chat và personal chat
-                        const getConversationKey = (msg: Message) => {
-                            if (msg.groupid) {
-                                // Đối với group chat, sử dụng groupid
-                                return `group-${msg.groupid}`;
-                            } else {
-                                // Đối với personal chat, tạo key từ sender và receiver
-                                const partnerId = msg.senderid === currentUserId ? msg.receiverid : msg.senderid;
-                                return `user-${currentUserId}-${partnerId}`;
-                            }
-                        };
-                        
-                        const currentConversationKey = getConversationKey(message);
-                        const selectedConversationKey = getConversationKey(selectedMessage);
-                        
-                        isSelected = currentConversationKey === selectedConversationKey;
+                        isSelected = conversationKey === getConversationKey(selectedMessage);
                     }
 
-                    const conversationKey = message.groupid 
-                        ? `group-${message.groupid}` 
-                        : `user-${message.senderid}-${message.receiverid}`;
                     const hasUnreadMessage = unreadMessages.has(conversationKey);
 
                     return (
-                        <div key={`${message.groupid ? `group-${message.groupid}` : `user-${message.senderid}-${message.receiverid}`}-${message.sentat}`} style={{
+                        <div key={`${conversationKey}-${message.sentat}`} style={{
                             display: 'flex',
                             flexDirection: 'column',
                             gap: '0px'
